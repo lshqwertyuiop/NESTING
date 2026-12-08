@@ -1,5 +1,10 @@
 import argparse
 import json
+import io
+import math
+import re
+import zipfile
+from xml.sax.saxutils import escape, quoteattr
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -70,6 +75,62 @@ def generate_drawing(nest):
     return json.loads(texts[0])
 
 
+def remnant_workbook(payload):
+    sheets = payload.get("sheets")
+    if not isinstance(sheets, list) or not 1 <= len(sheets) <= 50:
+        raise ValueError("请选择有效的下载表格")
+    output = io.BytesIO()
+    names = set()
+    workbook_sheets = []
+    content_types = []
+    relationships = []
+    with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
+        for number, sheet in enumerate(sheets, 1):
+            name = re.sub(r'[\\/*?:\[\]]', "_", str(sheet.get("name", ""))).strip("'")[:31] or "余料表"
+            base = name
+            suffix = 1
+            while name.casefold() in names:
+                suffix += 1
+                name = base[:26] + f" ({suffix})"
+            names.add(name.casefold())
+            rows = sheet.get("rows")
+            if not isinstance(rows, list) or not 1 <= len(rows) <= 100001:
+                raise ValueError("下载行数无效")
+            xml_rows = []
+            for index, row in enumerate(rows, 1):
+                if not isinstance(row, list) or len(row) > 200:
+                    raise ValueError("下载列数无效")
+                cells = []
+                for column, value in enumerate(row, 1):
+                    label = ""
+                    while column:
+                        column, remainder = divmod(column - 1, 26)
+                        label = chr(65 + remainder) + label
+                    reference = f'{label}{index}'
+                    style = ' s="1"' if index == 1 else ""
+                    if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
+                        cells.append(f'<c r="{reference}"{style}><v>{value}</v></c>')
+                    else:
+                        text = re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f]', "", str(value if value is not None else ""))
+                        cells.append(f'<c r="{reference}" t="inlineStr"{style}><is><t xml:space="preserve">{escape(text[:32767])}</t></is></c>')
+                xml_rows.append(f'<row r="{index}">{"".join(cells)}</row>')
+            width = max((len(row) for row in rows), default=1)
+            archive.writestr(f"xl/worksheets/sheet{number}.xml",
+                '<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                f'<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" state="frozen"/></sheetView></sheetViews><cols><col min="1" max="{width}" width="24" customWidth="1"/></cols>'
+                f'<sheetData>{"".join(xml_rows)}</sheetData></worksheet>')
+            workbook_sheets.append(f'<sheet name={quoteattr(name)} sheetId="{number}" r:id="rId{number}"/>')
+            relationships.append(f'<Relationship Id="rId{number}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet{number}.xml"/>')
+            content_types.append(f'<Override PartName="/xl/worksheets/sheet{number}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>')
+        archive.writestr("xl/workbook.xml", '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>' + "".join(workbook_sheets) + '</sheets></workbook>')
+        relationships.append('<Relationship Id="styles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>')
+        archive.writestr("xl/_rels/workbook.xml.rels", '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + "".join(relationships) + '</Relationships>')
+        archive.writestr("_rels/.rels", '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="workbook" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>')
+        archive.writestr("xl/styles.xml", '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Arial"/></font><font><b/><sz val="11"/><name val="Arial"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFF2F3F5"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="2"><xf fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment wrapText="1"/></xf><xf fontId="1" fillId="2" borderId="0" xfId="0" applyAlignment="1"><alignment wrapText="1"/></xf></cellXfs></styleSheet>')
+        archive.writestr("[Content_Types].xml", '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>' + "".join(content_types) + '</Types>')
+    return output.getvalue()
+
+
 class PreviewHandler(SimpleHTTPRequestHandler):
     def send_body(self, status, body, content_type):
         self.send_response(status)
@@ -96,7 +157,7 @@ class PreviewHandler(SimpleHTTPRequestHandler):
         self.send_body(200, body, "text/javascript; charset=utf-8")
 
     def do_POST(self):
-        if self.path != "/preview/nest-drawing":
+        if self.path not in {"/preview/nest-drawing", "/preview/remnant-workbook"}:
             self.send_error(404)
             return
         if self.headers.get_content_type() != "application/json":
@@ -114,6 +175,10 @@ class PreviewHandler(SimpleHTTPRequestHandler):
             nest = json.loads(self.rfile.read(size))
             if not isinstance(nest, dict):
                 raise ValueError("Nest 必须是 JSON 对象")
+            if self.path == "/preview/remnant-workbook":
+                body = remnant_workbook(nest)
+                self.send_body(200, body, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+                return
         except ValueError as error:
             self.send_json(400, {"error": str(error)})
             return

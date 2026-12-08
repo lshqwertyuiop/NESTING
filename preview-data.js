@@ -43,7 +43,7 @@
   });
   const names=['nestingManagement','nestManagement','nestManagementIndex','partConfig','nestingResult','taskManagement','materialResource'];
   const fixtures={
-    '/configuration/projectName':'STANDARD', '/version':'演示',
+    '/configuration/projectName':'ShanHaiGuan', '/version':'演示',
     '/user/userInfo':{id:'demo',name:'演示用户',userName:'演示用户',workNo:'OP0410',roleIdList:['demo']},
     '/role/getRole':{id:'demo',name:'演示角色',permissionDefinitionRecordList:names.map(name=>({name}))},
     '/pieceCatalog/tree':tree, '/pieceCatalog/catalogTree':tree,
@@ -54,65 +54,33 @@
     '/consumable/queryEarlyWarn':[], '/consumable/torchMonitor':[], '/scene/info':{}, '/workStation/info':{}
   };
 
+  // Shared material resource fixtures for local preview only.
+  const materialRows = [
+    {id:'demo-material-1',profileId:profile.id,profileName:profile.name,profileType:'HP',length:12000,quality:'AH32',stock:12,available:12,isRemnant:false,locked:false,occupied:false},
+    {id:'demo-material-2',profileId:profile.id,profileName:profile.name,profileType:'HP',length:3250,quality:'AH32',stock:3,available:3,isRemnant:true,locked:false,occupied:false},
+    {id:'demo-material-3',profileId:profile.id,profileName:profile.name,profileType:'HP',length:2410,quality:'AH32',stock:1,available:0,isRemnant:true,locked:true,occupied:false},
+    {id:'demo-material-4',profileId:profile.id,profileName:profile.name,profileType:'HP',length:14000,quality:'AH32',stock:2,available:0,isRemnant:false,locked:false,occupied:true}
+  ].map(row=>({...row,projectId:'H1234',shipNo:'H1234',blockId:'H1234-1区-345',blockNo:'345',createTime:'2026-12-01 09:00:00'}));
   const unfoldedProfile = {id:'cu30090',name:'CU 300+90'};
   fixtures['/profile/queryAll'].push(unfoldedProfile);
-  let resourceRows = [
-    ['P110K-74','032','00001',12000,[3520,2400,5600]],
-    ['P110K-74','051','00001',10000,[5100,3900]],
-    ['H1234','345','00001',12000,[1850,2410,3250],'1区','CPX'],
-    ['H1234','346','00001',10000,[2870,3980]]
-  ].map(([shipNo,blockNo,sequence,rawLength,lengths,areaCode,workingLocation],index)=>{
-    const serialNo=shipNo+'-'+(areaCode||blockNo)+'-'+sequence;
-    const usedLength=lengths.reduce((sum,length)=>sum+length,0)+(lengths.length+1)*10;
-    const nestDto={serialNo,shipNo,blockNo,areaCode,workingLocation,quality:'AH32',certificate:'CCS',steelNumber:'DEMO-'+blockNo+'-'+sequence,
-      profile:{dimension:profile.name,rawLength,usedLength,restLength:rawLength-usedLength,flangeHeight:340,edgeDistance:10,partClearance:10,bevelPartClearance:10},
-      parts:lengths.map((length,index)=>({id:serialNo+'-'+(index+1),index:index+1,blockName:blockNo,serialNo:blockNo+'-S'+(106+index),length,quantity:1,workingLocation:workingLocation??'',
-        macros:[{originDistance:0,serialNo:'',webBevelType:0},{originDistance:length,serialNo:'',webBevelType:0}]}))};
-    return {id:serialNo,serialNo,nestDto,updateTime:'2026-11-07 10:'+String(15+index*5)+':00',nestType:'NEST',craftParseStatus:2,planStatus:2};
-  });
-  const unfoldedId = 'CU-311P-35';
-  resourceRows.push({
-    id:unfoldedId,serialNo:unfoldedId,replacedOnImport:true,updateTime:'2026-11-07 11:00:00',nestType:'NEST',craftParseStatus:2,planStatus:2,
-    nestDto:{
-      serialNo:unfoldedId,shipNo:'P110K-74',blockNo:'032',
-      unfoldedSvg:'./assets/CU-311P-35-unfolded.svg',
-      profile:{dimension:unfoldedProfile.name,rawLength:8000,flangeHeight:390,restLength:null},
-      parts:[
-        {id:'faa5d469-fdd7-4042-ad6b-7161aea92687',serialNo:'311S-CFR246E-S1',replacedOnImport:true,start:2317.87988,end:5146.43994},
-        {id:'7731ebed-15f3-4694-98a6-a3f5dfa6272d',serialNo:'311P-CFR246E-S1',start:5161.43994,end:7990},
-      ].map(({end,...part},index)=>({...part,index:index+1,blockName:'032',length:Number((end-part.start).toFixed(2)),macros:[]})),
-    },
-  });
+  const resourceSeed=window.webcamNestSeed;
+  let resourceRows=structuredClone(resourceSeed?.rows??[]);
   function resourceGroup(row) {
-    const {shipNo,blockNo,areaCode,workingLocation}=row.nestDto;
-    const type=areaCode?'areaCode':'blockNo';
-    const code=areaCode||blockNo;
-    const flow=workingLocation??'';
-    return {shipNo,type,code,flow,path:[shipNo,type,code,flow].map(encodeURIComponent).join(':')};
+    const {shipNo,blockNo,areaCode}=row.nestDto;
+    const type=areaCode?'areaCode':'blockNo',code=areaCode||blockNo;
+    return {shipNo,type,code,path:[shipNo,type,code].map(encodeURIComponent).join(':')};
   }
   function resourceTree(filter) {
-    const ships=new Map();
-    const groups=new Map();
-    const flowNodes=new Map();
+    const ships=new Map(),groups=new Map();
     for(const row of resourceRows){
       if(!matchesResource(row,filter.nodeName))continue;
-      const {shipNo,type,code,flow,path}=resourceGroup(row);
+      const {shipNo,type,code,path}=resourceGroup(row);
       if(!ships.has(shipNo))ships.set(shipNo,{nodeName:shipNo,path:encodeURIComponent(shipNo),levelType:'shipNo',children:[]});
-      const groupPath=[shipNo,type,code].map(encodeURIComponent).join(':');
-      if(!groups.has(groupPath)){
-        const group={nodeName:code,path:groupPath,levelType:type,children:[]};
-        ships.get(shipNo).children.push(group);
-        groups.set(groupPath,group);
+      if(!groups.has(path)){
+        const group={nodeName:code,path,levelType:type,children:[],replacementRows:[]};
+        ships.get(shipNo).children.push(group);groups.set(path,group);
       }
-      if(!flowNodes.has(path)){
-        const node={nodeName:flow||'空类型',path,levelType:'workingLocation',children:[],replacementRows:[]};
-        groups.get(groupPath).children.push(node);
-        flowNodes.set(path,node);
-      }
-      if(row.replacedOnImport){
-        const {id,updateTime,replacementVersion}=row;
-        flowNodes.get(path).replacementRows.push({id,updateTime,replacementVersion,replacedOnImport:true});
-      }
+      if(row.replacedOnImport){const {id,updateTime,replacementVersion}=row;groups.get(path).replacementRows.push({id,updateTime,replacementVersion,replacedOnImport:true})}
     }
     return [...ships.values()];
   }
@@ -170,6 +138,7 @@
     if(row.replacedOnImport)row.replacementVersion??=row.updateTime;
     row.nestDto=nest;
     row.updateTime=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',dateStyle:'short',timeStyle:'medium'}).format(new Date());
+    saveCurrent();
   }
   const requests=[];
   const filterLabels={shipNo:'船号',areaCode:'区号',blockNo:'分段号',workingLocation:'类型',palletNo:'托盘号',nestStatus:'套料状态'};
@@ -192,6 +161,86 @@
       return children.length?[{...node,children}]:[];
     });
   }
+  const updateStateKey='webcam.partUpdate.state.v1';
+  let updateRevision=0, updateHistory=[];
+  const snapshot=()=>structuredClone({parts,nests:resourceRows});
+  function rebuildPartTree(){
+    const ships=new Map(),blocks=new Map(),types=new Map();
+    for(const part of parts){
+      const ship=part.shipNo||'未识别船号',block=part.blockNo||'未识别分段号',flow=part.workingLocation||'';
+      if(!ships.has(ship))ships.set(ship,node(ship,ship,1,'root',[],{levelType:'shipNo'}));
+      const blockKey=JSON.stringify([ship,block]);
+      if(!blocks.has(blockKey)){
+        const id=part.blockId||ship+'-'+block;
+        const item=node(id,block,2,ship,[],{levelType:'blockNo',areaCode:part.areaCode||''});
+        ships.get(ship).children.push(item);blocks.set(blockKey,item);
+      }
+      const parent=blocks.get(blockKey),typeKey=JSON.stringify([ship,block,flow]);
+      part.blockId=parent.id;
+      if(!types.has(typeKey)){
+        const item=node(parent.id+'-'+flow,flow||'空类型',3,parent.id,[],{levelType:'workingLocation'});
+        parent.children.push(item);types.set(typeKey,item);
+      }
+      const type=types.get(typeKey);
+      type.children.push({...part,key:part.id,parentId:type.id,nodeLevel:4,children:[],payload:{dimension:part.profileName,length:part.length}});
+    }
+    tree.splice(0,tree.length,...ships.values());
+    const profiles=new Map([profile,...parts.map(part=>part.profile),...resourceRows.map(row=>({id:'nest-profile:'+row.nestDto.profile.dimension,name:row.nestDto.profile.dimension}))].filter(Boolean).map(item=>[item.id,item]));
+    fixtures['/profile/queryAll']=[...profiles.values()];
+    fixtures['/profile/qualitys']=[...new Set(parts.map(part=>part.quality).filter(Boolean))];
+  }
+  function installSnapshot(state){
+    parts.splice(0,parts.length,...structuredClone(state.parts));
+    resourceRows=structuredClone(state.nests);rebuildPartTree();
+  }
+  function writeUpdateState(state,history,revision){
+    localStorage.setItem(updateStateKey,JSON.stringify({schema:1,state,history,revision,nestSeedVersion:resourceSeed?.version}));
+  }
+  function saveCurrent(){
+    updateRevision++;
+    writeUpdateState(snapshot(),updateHistory,updateRevision);
+  }
+  try{
+    const saved=JSON.parse(localStorage.getItem(updateStateKey)||'null');
+    if(saved?.schema===1&&Array.isArray(saved.state?.parts)&&Array.isArray(saved.state?.nests)){
+      installSnapshot(saved.state);updateRevision=saved.revision||0;updateHistory=saved.history||[];
+    }
+    if(resourceSeed&&saved?.nestSeedVersion!==resourceSeed.version){
+      if(saved)try{localStorage.setItem(updateStateKey+'.before031',JSON.stringify(saved))}catch(error){console.warn('旧套料快照备份空间不足，继续载入指定文件',error)}
+      resourceRows=resourceSeed.compatiblePreviousVersions?.includes(saved?.nestSeedVersion)
+        ? resourceRows.filter(row=>!resourceSeed.removedResourceIds.includes(row.id))
+        : structuredClone(resourceSeed.rows);
+      for(const row of resourceRows)if(resourceSeed.rows.some(seed=>seed.id===row.id)){
+        if(resourceSeed.demoAreas?.[row.id])row.nestDto.areaCode=resourceSeed.demoAreas[row.id];else delete row.nestDto.areaCode;
+      }
+      sessionStorage.removeItem('webcam.nestResultEdits.v1');
+      updateRevision++;updateHistory=[];
+      writeUpdateState(snapshot(),updateHistory,updateRevision);
+    }
+    rebuildPartTree();
+  }catch(error){console.warn('无法恢复本地更新记录',error)}
+  const partUpdates={
+    snapshot, get revision(){return updateRevision},
+    history:()=>updateHistory.map(({before,...entry})=>structuredClone(entry)),
+    commit(state,metadata,expectedRevision){
+      if(expectedRevision!==updateRevision)throw new Error('资源已发生变化，请重新打开并比对');
+      const revision=updateRevision+1;
+      const entry={...metadata,id:crypto.randomUUID(),before:snapshot(),afterRevision:revision};
+      const history=[...updateHistory,entry].slice(-8);
+      try{writeUpdateState(state,history,revision)}catch{throw new Error('本地存储空间不足或不可用，本次更新未应用')}
+      installSnapshot(state);updateRevision=revision;updateHistory=history;
+      return entry;
+    },
+    undo(){
+      const entry=updateHistory.at(-1);
+      if(!entry)throw new Error('没有可撤销的更新');
+      if(entry.afterRevision!==updateRevision)throw new Error('更新后资源又被编辑，为避免覆盖后续操作，不能直接撤销');
+      const history=updateHistory.slice(0,-1),revision=updateRevision+1;
+      if(history.length)history.at(-1).afterRevision=revision;
+      writeUpdateState(entry.before,history,revision);installSnapshot(entry.before);
+      updateHistory=history;updateRevision=revision;return entry;
+    }
+  };
   const initialParts=parts.filter(part=>part.shipNo==='H1234'&&part.blockNo==='345'&&part.workingLocation==='CPX');
   function availablePart(part) {
     const remaining=part.quantity-part.nestedNum;
@@ -220,7 +269,7 @@
     return {batchNo,usedRatio,config:{edgeDistance:gap,partClearance:gap,minRestLength:100},
       dimensionQualityGroups:[{id:'group-1',dimension:profile.name,quality:'AH32',usedRatio,nests,restParts:[],restMaterials:[]}]};
   }
-  window.webcamPreview={requests,updateNest,get filterOptions(){return filterOptions()}, expandedPartKeys:['root','H1234','H1234-1区-345','H1234-1区-345-CPX','H1234-1区-345-CPZ'], selectedParts:()=>structuredClone(initialParts.map(availablePart)),
+  window.webcamPreview={requests,updateNest,partUpdates,get filterOptions(){return filterOptions()}, expandedPartKeys:['root','H1234','H1234-1区-345','H1234-1区-345-CPX','H1234-1区-345-CPZ'], selectedParts:()=>structuredClone(initialParts.map(availablePart)),
   async importNestFiles(formData) {
     const {importNest}=await import('./assets/nest-resource-import.js');
     const summary={imported:0,drawn:0,failed:0,invalid:[]};
@@ -253,12 +302,21 @@
         summary.invalid.push(file.name+'：'+error.message);
       }
     }
+    if(summary.imported)saveCurrent();
     return summary;
   },request(base,req){
     const endpoint=(new URL(base).pathname+'/'+(req.url||'').replace(/^\//,'')).replace(/^\/web-cam(?:\/api)?/,'');
     requests.push(endpoint);
     let data;
-    if(endpoint==='/customNest/oneDimensionalNest'||endpoint==='/customNest/oneDimensionalNestV2'){
+    if(endpoint==='/inventory/pageList'){
+      const filter=req.data??{};
+      let rows=materialRows.filter(row=>(!filter.isRemnant||row.isRemnant)&&(!filter.profileId?.length||filter.profileId.includes(row.profileId))&&(!filter.projectId?.length||filter.projectId.includes(row.projectId))&&(!filter.blockId?.length||filter.blockId.includes(row.blockId)));
+      data={count:rows.length,data:rows.slice(filter.skipCount??0,(filter.skipCount??0)+(filter.maxResultCount??10))};
+    } else if(endpoint==='/inventory/get-remnant-priority'){
+      data=false;
+    } else if(endpoint.startsWith('/inventory/')){
+      return Promise.resolve({code:1,data:null,message:'本地页面预览，暂未接入物料库存操作'});
+    } else if(endpoint==='/customNest/oneDimensionalNest'||endpoint==='/customNest/oneDimensionalNestV2'){
       const counts=new Map((req.data?.pieces??[]).map(p=>[p.id,p.count??1]));
       for(const [id,count] of counts){
         const part=parts.find(item=>item.id===id);
@@ -279,7 +337,7 @@
       data=resourceTree(req.data??{});
     } else if(endpoint==='/nestLib/list') {
       const {shipNo,blockNo,serialNo,searchWords,dimensions,previewFlowPath}=req.data??{};
-      const profileNames=[profile,unfoldedProfile].filter(item=>dimensions?.includes(item.id)).map(item=>item.name);
+      const profileNames=fixtures['/profile/queryAll'].filter(item=>dimensions?.includes(item.id)).map(item=>item.name);
       data=resourceRows.filter(row=>(!shipNo||row.nestDto.shipNo===shipNo)&&(!blockNo||row.nestDto.blockNo===blockNo)&&(!serialNo||row.serialNo===serialNo)&&
         (previewFlowPath!==undefined ? resourceGroup(row).path===previewFlowPath : !profileNames.length||profileNames.includes(row.nestDto.profile.dimension))&&matchesResource(row,searchWords));
     } else if(endpoint==='/nestLib/getNestDetails') {
@@ -297,6 +355,7 @@
       block.areaCode=areaCode;
       for(const flow of block.children)for(const leaf of flow.children)leaf.areaCode=areaCode;
       for(const part of parts)if(part.blockId===id)part.areaCode=areaCode;
+      saveCurrent();
       data=null;
     } else if(endpoint==='/pieceCatalog/tree'){
       data=filterPartTree(tree,req.data??{});

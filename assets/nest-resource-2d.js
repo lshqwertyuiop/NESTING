@@ -384,8 +384,8 @@ export function createNestResourceView(h, ref, computed, watch, AntButton, resol
               h(RadioButton, { value: '2d' }, { default: () => '2D视图' }),
               h(RadioButton, {
                 value: '3d',
-                disabled: !props.allow3d && !!(importedNest || unfoldedSvg),
-                title: !props.allow3d && (importedNest || unfoldedSvg) ? '此记录仅支持 2D 展开图' : undefined,
+                disabled: !props.allow3d && !!(importedNest || unfoldedSvg || props.nest.preview2dOnly),
+                title: !props.allow3d && (importedNest || unfoldedSvg || props.nest.preview2dOnly) ? '此记录仅支持 2D 展开图' : undefined,
               }, { default: () => '3D视图' }),
             ] }),
             !compact && measurementTools,
